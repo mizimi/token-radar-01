@@ -1,7 +1,8 @@
-// Token Radar's dashboard. It reads window.RADAR (written beside dashboard/ by main.ts) and renders
-// the ranked board, the filters, and a per-protocol detail drawer. The drawer recomputes the row's
-// implied value from the snapshot figures with the same arithmetic lib/model.ts runs, and prints the
-// farm plan exactly as board.json carries it, so what the page shows and what the gate scored agree.
+// Token Radar dashboard (radar-3). Reads window.RADAR (written beside dashboard/ by main.ts):
+// the ranked board, the 758-protocol accounting funnel, the held-out validation the model was
+// chosen by, and a detail drawer per protocol with its uncertainty band, nearest tokenised
+// comps, maturity-odds index and costed farm plan. The drawer recomputes implied value with
+// the same size-curve arithmetic lib/model.ts runs, so page and board.json cannot drift.
 (function () {
   'use strict';
 
@@ -27,16 +28,15 @@
     if (days >= 365) return (days / 365).toFixed(1) + 'y';
     return Math.max(0, Math.round(days)) + 'd';
   }
-  // The model, recomputed in the page: category multiple from data.js (the snapshot's own peer
-  // medians, already shrunk and clamped by main.ts), growth and maturity from the raw figures.
+  // The radar-3 size curve, recomputed in the page from the coefficients data.js carries:
+  // log10(implied) = intercept + slope*log10(TVL) + growth_coef*clamped 7d growth + category offset.
   function impliedOf(row) {
-    var m = DATA.model;
-    var growth = Math.min(m.growth_cap, Math.max(m.growth_floor, row.change_7d === null || row.change_7d === undefined ? 0 : row.change_7d));
-    var growthMult = 1 + (growth / 100) * m.growth_weight;
-    var age = row.age_days === null || row.age_days === undefined ? m.unknown_age_days : row.age_days;
-    var maturity = m.maturity_floor + (Math.min(Math.max(age, 0), m.maturity_days) / m.maturity_days) * m.maturity_range;
-    return Math.max(1, Math.round(row.tvl_usd * row.category_multiple * growthMult * maturity));
+    var c = DATA.coefficients;
+    var growth = Math.min(120, Math.max(-60, row.change_7d === null || row.change_7d === undefined ? 0 : row.change_7d)) / 100;
+    var logImplied = c.intercept + c.size_slope * Math.log10(Math.max(1, row.tvl_usd)) + c.growth_coef * growth + row.category_offset;
+    return Math.max(1, Math.round(Math.pow(10, logImplied)));
   }
+  function fmtOdds(n) { return Math.round(n * 100) + '%'; }
 
   function el(tag, attrs) {
     var node = document.createElement(tag);
@@ -99,7 +99,9 @@
       else if (key === 'tvl') { av = a.tvl_usd; bv = b.tvl_usd; }
       else if (key === 'growth') { av = a.change_7d === null ? -Infinity : a.change_7d; bv = b.change_7d === null ? -Infinity : b.change_7d; }
       else if (key === 'age') { av = a.age_days === null ? Infinity : a.age_days; bv = b.age_days === null ? Infinity : b.age_days; }
-      else if (key === 'multiple') { av = a.category_multiple; bv = b.category_multiple; }
+      else if (key === 'multiple') { av = a.implied_multiple; bv = b.implied_multiple; }
+      else if (key === 'odds') { av = a.maturity_odds; bv = b.maturity_odds; }
+      else if (key === 'cost') { av = a.farm_budget.total_cost_usd; bv = b.farm_budget.total_cost_usd; }
       else { av = a.implied_value_usd; bv = b.implied_value_usd; }
       if (av < bv) return -state.dir;
       if (av > bv) return state.dir;
@@ -122,22 +124,34 @@
   }
 
   function lede() {
+    var a = DATA.accounting;
+    var v = DATA.validation;
     return el('section', { class: 'lede' },
       el('div', null,
-        el('h1', { text: 'Protocols with no token yet, priced by what the market pays for TVL like theirs' }),
+        el('h1', { text: 'Pre-token protocols priced by a size curve the market itself fitted' }),
         el('p', null,
-          'Every protocol that records no token is scored by one model: its TVL, priced at the ',
-          el('b', { text: 'median market-cap-to-TVL multiple of the tokenised protocols in its own category' }),
-          ', adjusted for seven-day growth and for how long it has run tokenless. The house watchlist of ',
-          el('b', { text: DATA.watchlist_size + ' protocols over ' + fmtUsd(DATA.floor_usd) }),
-          ' is the floor; the radar also carries ' + DATA.early_size + ' earlier finds below it. Implied value is the entry\u2019s own claim, not a prediction that a token will come.'
+          'All ', el('b', { text: a.total + ' snapshot protocols' }), ' are accounted for below. ',
+          'Each pre-token row is priced by a Huber-robust log-log curve of market cap on TVL, fit on the ',
+          el('b', { text: v.peers + ' tokenised peers' }),
+          ' in the same snapshot, with seven-day growth and a heavily shrunk category offset. ',
+          'Held out in 5 folds, this model predicts real market caps at log-RMSE ',
+          el('b', { text: v.radar3_log_rmse.toFixed(4) }),
+          ' against ', el('b', { text: v.radar2_log_rmse.toFixed(4) }),
+          ' for the flat category-median model it replaced. Implied value is a median-style claim with a stated band, not a prediction that a token will come.'
+        ),
+        el('div', { class: 'funnel', 'aria-label': 'Accounting for every snapshot protocol' },
+          el('span', null, el('b', { text: String(a.total) }), ' in snapshot'),
+          el('span', null, el('b', { text: String(a.token_recorded) }), ' record a token'),
+          el('span', null, el('b', { text: String(a.pre_token) }), ' record none'),
+          el('span', null, el('b', { text: String(a.excluded_products) }), ' wrapped / staked / bridged / CEX products set aside'),
+          el('span', { class: 'hot' }, el('b', { text: String(a.board) }), ' ranked: ' + a.watchlist + ' watchlist + ' + a.early + ' early')
         )
       ),
       el('div', { class: 'facts' },
         el('div', { class: 'fact' }, el('span', { text: 'Watchlist covered' }), el('b', null, el('em', { text: String(DATA.watchlist_size) }), ' / ' + DATA.watchlist_size)),
         el('div', { class: 'fact' }, el('span', { text: 'Pre-token rows ranked' }), el('b', { text: String(DATA.board_size) })),
-        el('div', { class: 'fact' }, el('span', { text: 'Early finds below the floor' }), el('b', { text: String(DATA.early_size) })),
-        el('div', { class: 'fact' }, el('span', { text: 'Live-token protocols set aside' }), el('b', { text: String(DATA.live_size) }))
+        el('div', { class: 'fact' }, el('span', { text: 'Held-out log-RMSE, radar-3 vs radar-2' }), el('b', { text: v.radar3_log_rmse.toFixed(3) + ' vs ' + v.radar2_log_rmse.toFixed(3) })),
+        el('div', { class: 'fact' }, el('span', { text: 'Maturity-odds AUC (held out)' }), el('b', { text: v.odds_auc.toFixed(3) }))
       )
     );
   }
@@ -213,11 +227,14 @@
         el('td', { class: 'num', text: fmtUsd(r.tvl_usd) }),
         el('td', { class: 'num ' + growthClass, text: fmtPct(r.change_7d) }),
         el('td', { class: 'num', text: fmtAge(r.age_days) }),
-        el('td', { class: 'num mult', text: r.category_multiple.toFixed(2) + '\u00d7' }),
+        el('td', { class: 'num mult', text: r.implied_multiple.toFixed(2) + '\u00d7' }),
         el('td', null, el('div', { class: 'implied' },
           el('div', { class: 'bar', 'aria-hidden': 'true' }, el('i', { style: 'width:' + Math.max(3, Math.round((r.implied_value_usd / max) * 100)) + '%' })),
-          el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) })
+          el('span', null, el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) }),
+            el('span', { class: 'sub band', text: fmtUsd(r.implied_low_usd) + '\u2013' + fmtUsd(r.implied_high_usd) }))
         )),
+        el('td', { class: 'num', text: fmtOdds(r.maturity_odds) }),
+        el('td', { class: 'num mult', text: '$' + r.farm_budget.total_cost_usd }),
         el('td', null, r.watchlist
           ? el('span', { class: 'tag wl', text: 'watchlist \u00b7 no token' })
           : el('span', { class: 'tag', text: 'early \u00b7 no token' }))
@@ -234,8 +251,10 @@
             sortHeader('tvl', 'TVL'),
             sortHeader('growth', '7d'),
             sortHeader('age', 'Age'),
-            sortHeader('multiple', 'Cat. \u00d7'),
-            sortHeader('implied', 'Implied value'),
+            sortHeader('multiple', 'Impl. \u00d7'),
+            sortHeader('implied', 'Implied value (band)'),
+            sortHeader('odds', 'Maturity odds'),
+            sortHeader('cost', 'Farm cost'),
             el('th', { scope: 'col', text: 'Status' })
           )),
           tbody
@@ -268,17 +287,28 @@
   }
 
   function modelPanel() {
-    var m = DATA.model;
+    var c = DATA.coefficients;
+    var v = DATA.validation;
     return el('section', { class: 'panel model' },
-      el('h2', { text: 'How an implied value is priced' }),
-      el('div', { class: 'formula', text: 'implied = round( tvl \u00d7 category_multiple \u00d7 (1 + clamp(7d growth, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 \u00d7 ' + m.growth_weight + ') \u00d7 (' + m.maturity_floor + ' + min(age, ' + m.maturity_days + 'd) / ' + m.maturity_days + ' \u00d7 ' + m.maturity_range + ') )' }),
+      el('h2', { text: 'How an implied value is priced — and how we know it beats the old model' }),
+      el('div', { class: 'formula', text: 'log10(implied) = ' + c.intercept.toFixed(4) + ' + ' + c.size_slope.toFixed(4) + ' \u00d7 log10(TVL) ' + (c.growth_coef < 0 ? '\u2212 ' : '+ ') + Math.abs(c.growth_coef).toFixed(4) + ' \u00d7 clamp(7d growth, \u221260, 120)/100 + category offset (shrunk, k=' + c.category_shrink_k + ')' }),
       el('p', null,
-        el('b', { text: 'Category multiple. ' }),
-        'For each category, the median market-cap-to-TVL ratio of the snapshot\u2019s tokenised protocols in it, shrunk toward the all-category median with a weight of ' + m.peer_shrink_k + ' peers and clamped between ' + m.multiple_floor + ' and ' + m.multiple_cap + '. A lending protocol is priced like lending tokens actually trade, not like a bridge.'
+        el('b', { text: 'Size curve, not a flat multiple. ' }),
+        'Market-cap-to-TVL falls as TVL grows, so a flat category multiple overprices the giants and underprices the small. The curve is fit by Huber-robust regression on the ' + v.peers + ' tokenised peers in this snapshot; growth enters with its fitted sign (a fresh TVL spike trades at a lower multiple here, not a higher one), and category speaks only through a heavily shrunk residual offset.'
+      ),
+      el('div', { class: 'valid' },
+        el('div', null, el('span', { text: 'Held-out log-RMSE (5 folds, real mcaps)' }), el('b', { text: 'radar-3 ' + v.radar3_log_rmse.toFixed(4) + '  vs  radar-2 ' + v.radar2_log_rmse.toFixed(4) })),
+        el('div', null, el('span', { text: 'Held-out log-MAE' }), el('b', { text: 'radar-3 ' + v.radar3_log_mae.toFixed(4) + '  vs  radar-2 ' + v.radar2_log_mae.toFixed(4) })),
+        el('div', null, el('span', { text: 'Maturity-odds index, held out' }), el('b', { text: 'AUC ' + v.odds_auc.toFixed(3) + ' \u00b7 Brier ' + v.odds_brier.toFixed(3) + ' over ' + v.odds_universe + ' rankable protocols' })),
+        el('div', null, el('span', { text: 'Implied band' }), el('b', { text: 'peer residual quartiles ' + v.residual_q25.toFixed(2) + ' to +' + v.residual_q75.toFixed(2) + ' in log10' }))
       ),
       el('p', null,
-        el('b', { text: 'Growth and maturity. ' }),
-        'Seven-day TVL growth moves the price by up to half its clamped percentage; a protocol earns the full maturity factor after ' + m.maturity_days + ' days tracked with no token, and an unrecorded age counts as ' + m.unknown_age_days + ' days. No protocol name is special-cased anywhere in the model, and the board separates protocols whose token already trades from those still to come.'
+        el('b', { text: 'Maturity odds, honestly labelled. ' }),
+        'A logistic index over size, growth, age and chain count: how tokenised protocols that look like this one already are. It is peer prevalence, never a claim about whether or when this protocol issues a token. Age lives here, where held-out evidence says it belongs, instead of being forced into the price.'
+      ),
+      el('p', null,
+        el('b', { text: 'Costed farm plans. ' }),
+        'Every row totals its own plan: capital sized by TVL band, gas priced by chain class (Ethereum mainnet apart from L2s), a weekly cadence, three budget tiers and an exit rule. The Farm cost column is capital plus all gas over the hold.'
       )
     );
   }
@@ -301,16 +331,28 @@
       el('button', { class: 'close', type: 'button', 'aria-label': 'Close details', text: 'Close', onclick: function () { dialog.close(); } })
     ));
     var recomputed = impliedOf(row);
+    var c = DATA.coefficients;
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Implied value, step by step' }),
       el('div', { class: 'equation' },
         el('div', null, el('span', { text: 'TVL' }), el('b', { text: fmtUsd(row.tvl_usd) })),
-        el('div', null, el('span', { text: 'Category multiple (' + (row.category || 'uncategorised') + ', ' + row.category_peers + ' tokenised peers)' }), el('b', { text: row.category_multiple.toFixed(4) + '\u00d7' })),
-        el('div', null, el('span', { text: 'Seven-day growth ' + fmtPct(row.change_7d) }), el('b', { text: row.growth_multiplier.toFixed(4) + '\u00d7' })),
-        el('div', null, el('span', { text: 'Age with no token ' + fmtAge(row.age_days) }), el('b', { text: row.maturity_multiplier.toFixed(4) + '\u00d7' })),
-        el('div', { class: 'total' }, el('span', { text: 'Implied value' }), el('b', { text: fmtUsd(row.implied_value_usd) }))
+        el('div', null, el('span', { text: 'Size curve ' + c.intercept.toFixed(3) + ' + ' + c.size_slope.toFixed(3) + ' \u00d7 log10(TVL)' }), el('b', { text: fmtUsd(Math.pow(10, c.intercept + c.size_slope * Math.log10(Math.max(1, row.tvl_usd)))) })),
+        el('div', null, el('span', { text: 'Seven-day growth ' + fmtPct(row.change_7d) + ' (coef ' + c.growth_coef.toFixed(3) + ')' }), el('b', { text: (row.category_offset >= 0 ? '+' : '') + row.category_offset.toFixed(3) + ' cat. offset' })),
+        el('div', null, el('span', { text: 'Category ' + (row.category || 'uncategorised') + ', ' + row.category_peers + ' tokenised peers, median ' + row.category_median_multiple.toFixed(2) + '\u00d7' }), el('b', { text: row.implied_multiple.toFixed(2) + '\u00d7 implied' })),
+        el('div', { class: 'total' }, el('span', { text: 'Implied value (median claim)' }), el('b', { text: fmtUsd(row.implied_value_usd) })),
+        el('div', null, el('span', { text: 'Band, peer residual quartiles' }), el('b', { text: fmtUsd(row.implied_low_usd) + ' \u2013 ' + fmtUsd(row.implied_high_usd) })),
+        el('div', null, el('span', { text: 'Maturity odds (peer prevalence, age ' + fmtAge(row.age_days) + ')' }), el('b', { text: fmtOdds(row.maturity_odds) })),
+        el('div', null, el('span', { text: 'Farm budget: $' + row.farm_budget.capital_usd + ' capital + $' + row.farm_budget.gas_usd + ' gas / ' + row.farm_budget.weeks + ' weeks' }), el('b', { text: '$' + row.farm_budget.total_cost_usd + ' total' }))
       ),
-      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + '. This page recomputes the row as ' + fmtUsd(recomputed) + (recomputed === row.implied_value_usd ? ' \u2014 the same number board.json carries.' : ' \u2014 which differs from the board, so the data would be stale.') + ' An implied value is a claim about what a token would be worth at this record, not a promise that one is issued.' })
+      el('p', { class: 'sub', text: 'Model ' + DATA.model_version + '. This page recomputes the row as ' + fmtUsd(recomputed) + (Math.abs(recomputed - row.implied_value_usd) <= 1 ? ' \u2014 the same number board.json carries.' : ' \u2014 which differs from the board, so the data would be stale.') + ' A median claim about what a token would be worth at this record, with the spread the market itself shows; not a promise that one is issued.' })
+    ));
+    dialog.appendChild(el('section', { class: 'detail-section' },
+      el('h3', { text: 'Nearest tokenised comps' }),
+      el('div', { class: 'equation' }, row.peer_comps.map(function (q) {
+        return el('div', null,
+          el('span', { text: q.name + ' (' + (q.category || 'Other') + ', TVL ' + fmtUsd(q.tvl_usd) + ')' }),
+          el('b', { text: fmtUsd(q.mcap_usd) + ' \u00b7 ' + q.ratio.toFixed(2) + '\u00d7' }));
+      }))
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm plan' }),

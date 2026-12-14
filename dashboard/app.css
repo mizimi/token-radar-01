@@ -130,6 +130,24 @@ tbody tr[data-selected="true"] { background: rgba(242, 182, 61, 0.1); }
 }
 .tag.wl { border-color: rgba(242, 182, 61, 0.55); color: var(--accent); }
 
+.funnel { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s4); }
+.funnel span {
+  padding: 6px 10px; border: 1px solid var(--hairline); border-radius: 999px;
+  color: var(--muted); font-size: 12.5px; background: var(--surface);
+}
+.funnel b { color: var(--ink); font-family: var(--font-num); }
+.funnel .hot { border-color: rgba(242, 182, 61, 0.55); color: var(--accent); }
+.funnel .hot b { color: var(--accent); }
+.band { display: block; font-family: var(--font-num); font-size: 11px; }
+.valid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
+.valid div {
+  display: grid; gap: 2px; padding: var(--s3) var(--s4);
+  background: var(--surface-2); border: 1px solid var(--hairline); border-radius: var(--radius-control);
+}
+.valid span { color: var(--muted); font-size: 12px; }
+.valid b { font-family: var(--font-num); font-size: 14px; font-weight: 600; }
+@media (max-width: 900px) { .valid { grid-template-columns: 1fr; } }
+
 .model { margin-top: var(--s4); padding: var(--s5); display: grid; gap: var(--s3); }
 .model p { color: var(--muted); max-width: 78ch; }
 .model p b { color: var(--ink); }
